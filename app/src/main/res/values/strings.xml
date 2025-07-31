@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">DroidControl</string>
+
+    <string name="button_activate_protection">Ativar Proteção</string>
+    <string name="button_deactivate_protection">Desativar Proteção</string>
+
+    <string name="toast_protection_activated">Proteção Ativada</string>
+    <string name="toast_protection_deactivated">Proteção Desativada</string>
+    <string name="toast_permissions_granted">Permissões concedidas!</string>
+    <string name="toast_permissions_denied">Permissões negadas. O aplicativo não pode funcionar.</string>
+    <string name="toast_permissions_needed">Precisamos de permissões de Bluetooth e Notificações para funcionar.</string>
+
+    <string name="notification_title">Proteção Ativa</string>
+    <string name="notification_text">Monitorando conexão para evitar autoplay.</string>
+    <string name="notification_channel_name">Canal do Serviço de Proteção</string>
+
+</resources>

@@ -1,0 +1,18 @@
+# Arquivos gerados pelo Gradle e Android Studio
+*.apk
+*.aab
+*.iml
+.gradle
+/build/
+/captures/
+.DS_Store
+.idea/
+local.properties
+
+# Arquivos de cache e de sistema
+.cxx/
+*.hprof
+*.keystore
+*.log
+*.so
+/release/
