@@ -32,6 +32,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         toggleButton = findViewById(R.id.toggle_button)
+        val viewLogButton: Button = findViewById(R.id.view_log_button)
 
         toggleButton.setOnClickListener {
             if (isServiceRunning) {
@@ -39,6 +40,10 @@ class MainActivity : AppCompatActivity() {
             } else {
                 checkAndRequestPermissions()
             }
+        }
+
+        viewLogButton.setOnClickListener {
+            startActivity(Intent(this, LogActivity::class.java))
         }
     }
 
