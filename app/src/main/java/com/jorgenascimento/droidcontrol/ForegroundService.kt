@@ -4,25 +4,31 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Build
-import android.os.IBinder
-import android.util.Log
 import androidx.car.app.connection.CarConnection
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.Observer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
-// MUDANÇA: Usamos LifecycleService para observar o status da conexão
 class ForegroundService : LifecycleService() {
 
     private val connectionReceiver = BluetoothConnectionReceiver()
+    private lateinit var settingsManager: SettingsManager
+
+    // --- MUDANÇA: Criando nosso próprio escopo de corrotina ---
+    private val serviceJob = SupervisorJob()
+    private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
 
     companion object {
         var isRunning = false
@@ -30,41 +36,42 @@ class ForegroundService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        settingsManager = SettingsManager(this)
         Logger.log(this, "Serviço está sendo criado (onCreate).")
         setupCarConnectionListener()
     }
 
-    // A lógica de conexão do Android Auto agora fica aqui
     private fun setupCarConnectionListener() {
         Logger.log(this, "Configurando listener oficial do Android Auto.")
         val carConnection = CarConnection(this)
         carConnection.type.observe(this, Observer { connectionState ->
-            when (connectionState) {
-                CarConnection.CONNECTION_TYPE_PROJECTION -> {
-                    Logger.log(this, "[CONEXÃO OFICIAL]: Android Auto CONECTADO.")
-                    // Chamamos a estratégia diretamente daqui
-                    BluetoothConnectionReceiver.executeAntiAutoplayStrategy(this)
+            if (connectionState == CarConnection.CONNECTION_TYPE_PROJECTION) {
+                Logger.log(this, "[CONEXÃO OFICIAL]: Android Auto CONECTADO.")
+                // --- MUDANÇA: Usando nosso 'serviceScope' em vez do 'lifecycleScope' ---
+                serviceScope.launch {
+                    val settings = settingsManager.userSettingsFlow.first()
+                    if (settings.isEnabledForAndroidAuto) {
+                        Logger.log(this@ForegroundService, "Monitoramento para Android Auto está ATIVADO. Executando estratégia.")
+                        BluetoothConnectionReceiver.executeAntiAutoplayStrategy(this@ForegroundService, settings)
+                    } else {
+                        Logger.log(this@ForegroundService, "Monitoramento para Android Auto está DESATIVADO. Ignorando.")
+                    }
                 }
-                CarConnection.CONNECTION_TYPE_NOT_CONNECTED -> {
-                    Logger.log(this, "[CONEXÃO OFICIAL]: Android Auto DESCONECTADO.")
-                }
-                else -> {
-                    Logger.log(this, "[CONEXÃO OFICIAL]: Outro tipo de conexão: $connectionState")
-                }
+            } else {
+                Logger.log(this, "[CONEXÃO OFICIAL]: Android Auto DESCONECTADO.")
             }
         })
     }
 
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        super.onStartCommand(intent, flags, startId) // Importante chamar o super
+        super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             Constants.ACTION_START_SERVICE -> {
                 if (!isRunning) {
                     Logger.log(this, "Ação para INICIAR serviço recebida.")
                     isRunning = true
                     startForegroundService()
-                    registerBluetoothReceiver() // Mudamos o nome para ser mais específico
+                    registerBluetoothReceiver()
                 }
             }
             Constants.ACTION_STOP_SERVICE -> {
@@ -75,7 +82,6 @@ class ForegroundService : LifecycleService() {
         return START_STICKY
     }
 
-    // Renomeado para registrar apenas o receiver de Bluetooth agora
     private fun registerBluetoothReceiver() {
         val intentFilter = IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED)
         ContextCompat.registerReceiver(
@@ -108,17 +114,18 @@ class ForegroundService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        super.onDestroy()
+        // --- MUDANÇA: Cancelando nosso escopo quando o serviço é destruído ---
+        serviceJob.cancel()
         isRunning = false
         Logger.log(this, "Serviço destruído (onDestroy).")
-        super.onDestroy()
         try {
             unregisterReceiver(connectionReceiver)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // Ignora o erro
         }
     }
 
-    // O resto do código (startForegroundService, createNotificationChannel, onBind) continua o mesmo
     private fun startForegroundService() {
         createNotificationChannel()
         val notificationIntent = Intent(this, MainActivity::class.java)

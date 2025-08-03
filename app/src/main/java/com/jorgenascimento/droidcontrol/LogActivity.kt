@@ -1,25 +1,26 @@
 package com.jorgenascimento.droidcontrol
 
 import android.os.Bundle
-import android.widget.Button
-import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import com.jorgenascimento.droidcontrol.databinding.ActivityLogBinding // <-- NOVO IMPORT
 import java.io.File
 
 class LogActivity : AppCompatActivity() {
 
-    private lateinit var logTextView: TextView
+    // Declara a variável de binding
+    private lateinit var binding: ActivityLogBinding
     private val logFileName = "droidcontrol_log.txt"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_log)
+        // --- MUDANÇA PRINCIPAL: Usando o ViewBinding para inflar o layout ---
+        binding = ActivityLogBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        // --- FIM DA MUDANÇA ---
 
-        logTextView = findViewById(R.id.log_textview)
-        val clearLogButton: Button = findViewById(R.id.clear_log_button)
-
-        clearLogButton.setOnClickListener {
+        // Acessando os componentes através do 'binding'
+        binding.clearLogButton.setOnClickListener {
             clearLogFile()
         }
 
@@ -35,9 +36,9 @@ class LogActivity : AppCompatActivity() {
         val logFile = getLogFile()
         if (logFile.exists()) {
             val logText = logFile.readText()
-            logTextView.text = if (logText.isNotEmpty()) logText else "O arquivo de log está vazio."
+            binding.logTextview.text = if (logText.isNotEmpty()) logText else "O arquivo de log está vazio."
         } else {
-            logTextView.text = "Arquivo de log ainda não foi criado."
+            binding.logTextview.text = "Arquivo de log ainda não foi criado."
         }
     }
 
@@ -47,6 +48,6 @@ class LogActivity : AppCompatActivity() {
             logFile.delete()
             Toast.makeText(this, "Log limpo com sucesso!", Toast.LENGTH_SHORT).show()
         }
-        readLogFile() // Atualiza a tela para mostrar que o log está vazio
+        readLogFile()
     }
 }

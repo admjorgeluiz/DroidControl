@@ -13,5 +13,30 @@
     <string name="notification_title">Proteção Ativa</string>
     <string name="notification_text">Monitorando conexão para evitar autoplay.</string>
     <string name="notification_channel_name">Canal do Serviço de Proteção</string>
+    <string name="selecione_o_dispositivo_alvo">Selecione o Dispositivo Alvo</string>
+    <string name="nome_do_dispositivo">Nome do Dispositivo</string>
+    <string name="xx_xx_xx_xx_xx_xx">XX:XX:XX:XX:XX:XX</string>
+    <string name="selecionar_dispositivo">Selecionar Dispositivo</string>
+    <string name="configuracoes">Configurações</string>
+    <string name="ver_log">Ver Log</string>
+
+    <string name="device_list_title">Selecione o Dispositivo Alvo</string>
+    <string name="device_list_no_devices_found">Nenhum dispositivo Bluetooth pareado encontrado.</string>
+    <string name="device_list_bt_not_enabled">Bluetooth não está habilitado.</string>
+    <string name="device_list_permission_denied">Permissão de Bluetooth não concedida.</string>
+    <string name="device_list_error_fetching_devices">Erro de segurança ao buscar dispositivos.</string>
+    <string name="device_list_target_set">Dispositivo alvo definido: %1$s</string>
+    <string name="device_list_unknown_name">Nome Desconhecido</string>
+    <string name="device_list_permission_denied_for_name">Permissão negada para ver nome</string>
+    <string name="configuracoes_da_pausa">Configurações da Pausa</string>
+    <string name="atraso_entre_os_comandos">Atraso entre os comandos (ms):</string>
+    <string name="padrao_500">Padrão: 500</string>
+    <string name="numero_de_repeticoes">Número de repetições:</string>
+    <string name="padrao_30">Padrão: 30</string>
+    <string name="salvar_configuracoes">Salvar Configurações</string>
+    <string name="dispositivo_alvo">Dispositivo Alvo:</string>
+    <string name="nenhum_dispositivo_selecionado">Nenhum dispositivo selecionado</string>
+    <string name="settings_enable_for_aa">Ativar para Android Auto</string>
+    <string name="settings_enable_for_bt">Ativar para dispositivo Bluetooth</string>
 
 </resources>
