@@ -1,33 +1,61 @@
 package com.jorgenascimento.droidcontrol
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.view.KeyEvent
 import androidx.car.app.connection.CarConnection
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.Observer
-import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.first
+import androidx.lifecycle.lifecycleScope
+
 
 class ForegroundService : LifecycleService() {
 
-    private val connectionReceiver = BluetoothConnectionReceiver()
     private lateinit var settingsManager: SettingsManager
     private val mediaPlaybackServiceIntent by lazy { Intent(this, MediaPlaybackService::class.java) }
     private var suppressionJob: Job? = null
+    private var cachedSettings: UserSettings? = null
+
+    private val connectionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED) {
+                // --- CORREÇÃO DO MÉTODO DEPRECIADO APLICADA AQUI ---
+                val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                }
+
+                val newState = intent.getIntExtra(BluetoothAdapter.EXTRA_CONNECTION_STATE, -1)
+
+                cachedSettings?.let { settings ->
+                    if (settings.isEnabledForBluetooth && isTargetBluetoothDevice(context, device, settings)) {
+                        handleConnectionState(newState)
+                    }
+                }
+            }
+        }
+    }
 
     companion object {
         var isRunning = false
@@ -37,31 +65,35 @@ class ForegroundService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         settingsManager = SettingsManager(this)
+        cacheInitialSettings()
         setupCarConnectionListener()
-        Logger.log(this, "Serviço Controlador criado.")
+        Logger.log(this, "Serviço criado e configurações iniciais cacheadas.")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        when (intent?.action) {
-            Constants.ACTION_START_SERVICE -> {
-                if (!isRunning) {
-                    isRunning = true
-                    startForegroundService()
-                    registerBluetoothReceiver()
-                }
-            }
-            Constants.ACTION_STOP_SERVICE -> stopForegroundService()
-            Constants.ACTION_START_SUPPRESSION -> startCombinedStrategy()
-            Constants.ACTION_STOP_SUPPRESSION -> stopCombinedStrategy()
+        if (intent?.action == Constants.ACTION_START_SERVICE && !isRunning) {
+            isRunning = true
+            startForegroundService()
+            registerBluetoothReceiver()
+        } else if (intent?.action == Constants.ACTION_STOP_SERVICE) {
+            stopForegroundService()
         }
         return START_STICKY
     }
 
+    private fun cacheInitialSettings() {
+        lifecycleScope.launch {
+            settingsManager.userSettingsFlow.collect { settings ->
+                cachedSettings = settings
+                Logger.log(this@ForegroundService, "Configurações atualizadas em cache.")
+            }
+        }
+    }
+
     private fun setupCarConnectionListener() {
         CarConnection(this).type.observe(this, Observer { connectionState ->
-            lifecycleScope.launch {
-                val settings = settingsManager.userSettingsFlow.first()
+            cachedSettings?.let { settings ->
                 if (settings.isEnabledForAndroidAuto) {
                     if (connectionState == CarConnection.CONNECTION_TYPE_PROJECTION) {
                         Logger.log(this@ForegroundService, "[Controlador]: Android Auto CONECTADO. Ativando Estratégia Combinada.")
@@ -75,43 +107,44 @@ class ForegroundService : LifecycleService() {
         })
     }
 
-    private fun startCombinedStrategy() {
-        // 1. Ativa a defesa proativa
-        startService(mediaPlaybackServiceIntent)
-        Logger.log(this, "[Estratégia Combinada]: Player Fantasma ATIVADO.")
+    private fun handleConnectionState(newState: Int) {
+        when (newState) {
+            BluetoothProfile.STATE_CONNECTING, BluetoothProfile.STATE_CONNECTED -> {
+                Logger.log(this, "[Vigia Interno]: Dispositivo alvo CONECTANDO/CONECTADO. Acionando estratégia.")
+                startCombinedStrategy()
+            }
+            BluetoothProfile.STATE_DISCONNECTED -> {
+                Logger.log(this, "[Vigia Interno]: Dispositivo alvo DESCONECTADO. Parando estratégia.")
+                stopCombinedStrategy()
+            }
+        }
+    }
 
-        // 2. Inicia o ataque de saturação
+    private fun startCombinedStrategy() {
+        startService(mediaPlaybackServiceIntent)
         suppressionJob?.cancel()
         suppressionJob = lifecycleScope.launch(Dispatchers.IO) {
-            val settings = settingsManager.userSettingsFlow.first()
-            executeSaturationAttack(this@ForegroundService, settings)
+            cachedSettings?.let {
+                executeSaturationAttack(this@ForegroundService, it)
+            }
         }
     }
 
     private fun stopCombinedStrategy() {
-        // 1. Para a defesa proativa
         stopService(mediaPlaybackServiceIntent)
-        Logger.log(this, "[Estratégia Combinada]: Player Fantasma DESATIVADO.")
-
-        // 2. Para o ataque de saturação
-        if (suppressionJob?.isActive == true) {
-            suppressionJob?.cancel()
-            Logger.log(this, "[Estratégia Combinada]: Ataque de Saturação PARADO.")
-            releaseAudioFocus()
-        }
+        suppressionJob?.cancel()
+        releaseAudioFocus()
     }
 
     private suspend fun executeSaturationAttack(context: Context, settings: UserSettings) {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         Logger.log(context, "--- [Saturação] Iniciando ataque de ${settings.pauseRepetitions} repetições ---")
         requestAudioFocus(audioManager)
-
         repeat(settings.pauseRepetitions) {
             if (suppressionJob?.isActive != true) return@repeat
             sendCommands(context, audioManager)
             delay(settings.pauseDelayMs)
         }
-
         Logger.log(context, "--- [Saturação] Ataque finalizado. Player Fantasma continua de guarda. ---")
     }
 
@@ -156,7 +189,7 @@ class ForegroundService : LifecycleService() {
     private fun stopForegroundService() {
         if (isRunning) {
             isRunning = false
-            stopCombinedStrategy() // Garante que a estratégia pare ao desativar a proteção
+            stopCombinedStrategy()
             try { unregisterReceiver(connectionReceiver) } catch (_: Exception) {}
             stopSelf()
             Logger.log(this, "Serviço Controlador parado.")
@@ -165,7 +198,7 @@ class ForegroundService : LifecycleService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        suppressionJob?.cancel() // Garante que o job seja cancelado
+        suppressionJob?.cancel()
         isRunning = false
         Logger.log(this, "Serviço Controlador destruído.")
     }
@@ -191,5 +224,17 @@ class ForegroundService : LifecycleService() {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(serviceChannel)
         }
+    }
+
+    private fun isTargetBluetoothDevice(context: Context, device: BluetoothDevice?, settings: UserSettings): Boolean {
+        if (device == null || ActivityCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        val targetName = settings.targetDeviceName
+        val targetAddress = settings.targetDeviceAddress
+        if (targetName == null || targetAddress == null) return false
+        val deviceName = try { device.name } catch (_: SecurityException) { "Nome Desconhecido" } ?: "Nome Desconhecido"
+        val deviceAddress = device.address
+        return deviceName.equals(targetName, ignoreCase = true) && deviceAddress.equals(targetAddress, ignoreCase = true)
     }
 }
