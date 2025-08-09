@@ -5,27 +5,33 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
+import android.view.KeyEvent
 import androidx.car.app.connection.CarConnection
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.Observer
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
-// ForegroundService agora é apenas um controlador
 class ForegroundService : LifecycleService() {
 
     private val connectionReceiver = BluetoothConnectionReceiver()
     private lateinit var settingsManager: SettingsManager
     private val mediaPlaybackServiceIntent by lazy { Intent(this, MediaPlaybackService::class.java) }
+    private var suppressionJob: Job? = null
 
     companion object {
         var isRunning = false
+        var audioFocusRequest: AudioFocusRequest? = null
     }
 
     override fun onCreate() {
@@ -46,6 +52,8 @@ class ForegroundService : LifecycleService() {
                 }
             }
             Constants.ACTION_STOP_SERVICE -> stopForegroundService()
+            Constants.ACTION_START_SUPPRESSION -> startCombinedStrategy()
+            Constants.ACTION_STOP_SUPPRESSION -> stopCombinedStrategy()
         }
         return START_STICKY
     }
@@ -56,27 +64,99 @@ class ForegroundService : LifecycleService() {
                 val settings = settingsManager.userSettingsFlow.first()
                 if (settings.isEnabledForAndroidAuto) {
                     if (connectionState == CarConnection.CONNECTION_TYPE_PROJECTION) {
-                        Logger.log(this@ForegroundService, "[Controlador]: Android Auto CONECTADO. Ativando Player Fantasma.")
-                        startService(mediaPlaybackServiceIntent) // Ativa o player
+                        Logger.log(this@ForegroundService, "[Controlador]: Android Auto CONECTADO. Ativando Estratégia Combinada.")
+                        startCombinedStrategy()
                     } else {
-                        Logger.log(this@ForegroundService, "[Controlador]: Android Auto DESCONECTADO. Desativando Player Fantasma.")
-                        stopService(mediaPlaybackServiceIntent) // Desativa o player
+                        Logger.log(this@ForegroundService, "[Controlador]: Android Auto DESCONECTADO. Desativando Estratégia Combinada.")
+                        stopCombinedStrategy()
                     }
                 }
             }
         })
     }
 
+    private fun startCombinedStrategy() {
+        // 1. Ativa a defesa proativa
+        startService(mediaPlaybackServiceIntent)
+        Logger.log(this, "[Estratégia Combinada]: Player Fantasma ATIVADO.")
+
+        // 2. Inicia o ataque de saturação
+        suppressionJob?.cancel()
+        suppressionJob = lifecycleScope.launch(Dispatchers.IO) {
+            val settings = settingsManager.userSettingsFlow.first()
+            executeSaturationAttack(this@ForegroundService, settings)
+        }
+    }
+
+    private fun stopCombinedStrategy() {
+        // 1. Para a defesa proativa
+        stopService(mediaPlaybackServiceIntent)
+        Logger.log(this, "[Estratégia Combinada]: Player Fantasma DESATIVADO.")
+
+        // 2. Para o ataque de saturação
+        if (suppressionJob?.isActive == true) {
+            suppressionJob?.cancel()
+            Logger.log(this, "[Estratégia Combinada]: Ataque de Saturação PARADO.")
+            releaseAudioFocus()
+        }
+    }
+
+    private suspend fun executeSaturationAttack(context: Context, settings: UserSettings) {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        Logger.log(context, "--- [Saturação] Iniciando ataque de ${settings.pauseRepetitions} repetições ---")
+        requestAudioFocus(audioManager)
+
+        repeat(settings.pauseRepetitions) {
+            if (suppressionJob?.isActive != true) return@repeat
+            sendCommands(context, audioManager)
+            delay(settings.pauseDelayMs)
+        }
+
+        Logger.log(context, "--- [Saturação] Ataque finalizado. Player Fantasma continua de guarda. ---")
+    }
+
+    private fun requestAudioFocus(audioManager: AudioManager) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                .build()
+            audioFocusRequest?.let { audioManager.requestAudioFocus(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+        }
+        Logger.log(this, "[Executor]: Foco de áudio solicitado.")
+    }
+
+    private fun releaseAudioFocus() {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.abandonAudioFocus(null)
+        }
+        Logger.log(this, "[Executor]: Foco de áudio liberado.")
+    }
+
+    private fun sendCommands(context: Context, audioManager: AudioManager) {
+        val keyEventPauseDown = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)
+        audioManager.dispatchMediaKeyEvent(keyEventPauseDown)
+        val keyEventStopDown = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_STOP)
+        audioManager.dispatchMediaKeyEvent(keyEventStopDown)
+        Logger.log(context, "[Executor]: Comandos de PAUSA e STOP enviados.")
+    }
+
     private fun registerBluetoothReceiver() {
         val intentFilter = IntentFilter(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
         ContextCompat.registerReceiver(this, connectionReceiver, intentFilter, ContextCompat.RECEIVER_EXPORTED)
-        Logger.log(this, "Vigia (Receiver) de Bluetooth registrado.")
+        Logger.log(this, "Vigia (Receiver) registrado para MUDANÇAS DE ESTADO da conexão Bluetooth.")
     }
 
     private fun stopForegroundService() {
         if (isRunning) {
             isRunning = false
-            stopService(mediaPlaybackServiceIntent) // Garante que o player fantasma pare
+            stopCombinedStrategy() // Garante que a estratégia pare ao desativar a proteção
             try { unregisterReceiver(connectionReceiver) } catch (_: Exception) {}
             stopSelf()
             Logger.log(this, "Serviço Controlador parado.")
@@ -85,6 +165,7 @@ class ForegroundService : LifecycleService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        suppressionJob?.cancel() // Garante que o job seja cancelado
         isRunning = false
         Logger.log(this, "Serviço Controlador destruído.")
     }
