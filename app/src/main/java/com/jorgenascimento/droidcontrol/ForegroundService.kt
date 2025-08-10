@@ -35,10 +35,10 @@ class ForegroundService : LifecycleService() {
     private var suppressionJob: Job? = null
     private var cachedSettings: UserSettings? = null
 
+    // O "Vigia" interno, agora com a "Ação Imediata"
     private val connectionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED) {
-                // --- CORREÇÃO DO MÉTODO DEPRECIADO APLICADA AQUI ---
                 val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
                 } else {
@@ -50,7 +50,23 @@ class ForegroundService : LifecycleService() {
 
                 cachedSettings?.let { settings ->
                     if (settings.isEnabledForBluetooth && isTargetBluetoothDevice(context, device, settings)) {
-                        handleConnectionState(newState)
+
+                        // --- LÓGICA DE AÇÃO IMEDIATA APLICADA AQUI ---
+                        when (newState) {
+                            BluetoothProfile.STATE_CONNECTING -> {
+                                Logger.log(context, "[Vigia Interno]: Dispositivo alvo INICIANDO CONEXÃO. Ação Imediata de Foco de Áudio.")
+                                requestInitialAudioFocus(context) // Ação Imediata!
+                                handleConnectionState(newState)
+                            }
+                            BluetoothProfile.STATE_CONNECTED -> {
+                                Logger.log(context, "[Vigia Interno]: Dispositivo alvo JÁ CONECTADO. Acionando estratégia.")
+                                handleConnectionState(newState)
+                            }
+                            BluetoothProfile.STATE_DISCONNECTED -> {
+                                Logger.log(context, "[Vigia Interno]: Dispositivo alvo DESCONECTADO. Parando estratégia.")
+                                handleConnectionState(newState)
+                            }
+                        }
                     }
                 }
             }
@@ -110,11 +126,9 @@ class ForegroundService : LifecycleService() {
     private fun handleConnectionState(newState: Int) {
         when (newState) {
             BluetoothProfile.STATE_CONNECTING, BluetoothProfile.STATE_CONNECTED -> {
-                Logger.log(this, "[Vigia Interno]: Dispositivo alvo CONECTANDO/CONECTADO. Acionando estratégia.")
                 startCombinedStrategy()
             }
             BluetoothProfile.STATE_DISCONNECTED -> {
-                Logger.log(this, "[Vigia Interno]: Dispositivo alvo DESCONECTADO. Parando estratégia.")
                 stopCombinedStrategy()
             }
         }
@@ -134,6 +148,25 @@ class ForegroundService : LifecycleService() {
         stopService(mediaPlaybackServiceIntent)
         suppressionJob?.cancel()
         releaseAudioFocus()
+    }
+
+    // --- NOVA FUNÇÃO DE "REFLEXO" PARA AÇÃO IMEDIATA ---
+    private fun requestInitialAudioFocus(context: Context) {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .build()
+            audioManager.requestAudioFocus(audioFocusRequest)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        }
     }
 
     private suspend fun executeSaturationAttack(context: Context, settings: UserSettings) {
